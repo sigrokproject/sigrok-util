@@ -1,0 +1,40 @@
+.TH SIGROK\-FWEXTRACT\-TIEPIE\-HS5 1 "Dec 14, 2026"
+.SH "NAME"
+sigrok\-fwextract\-tiepie\-hs5 \- Extract TiePie Handyscope HS5 firmware
+.SH "SYNOPSIS"
+.B sigrok\-fwextract\-tiepie\-hs5 [FILE]
+.SH "DESCRIPTION"
+This tool extracts the FX2 firmware and the FPGA bitstream of the TiePie
+Handyscope HS5 USB oscilloscope from TiePie's Linux library. Download the
+Linux SDK (libtiepie-hw 1.5.7) from TiePie and find the library called
+"libtiepie-hw.so.1.5.7".
+.PP
+In order to extract the firmware/bitstream, run the following command:
+.PP
+.B "  $ sigrok-fwextract-tiepie-hs5 libtiepie-hw.so.1.5.7"
+.br
+.RB "  saved 10162 bytes to tiepie-hs5-fx2.fw"
+.br
+.RB "  saved 230913 bytes to tiepie-hs5-fpga.bin"
+.PP
+Copy the resulting files over to the location where libsigrok expects
+to find its firmware files. By default this is
+.BR /usr/local/share/sigrok-firmware .
+.SH OPTIONS
+None.
+.SH "EXIT STATUS"
+Exits with 0 on success, 1 on most failures.
+.SH "SEE ALSO"
+\fBsigrok\-fwextract\-saleae\-logic16\fP(1)
+.SH "BUGS"
+Please report any bugs via Bugzilla
+.RB "(" http://sigrok.org/bugzilla/ ")"
+or on the sigrok\-devel mailing list
+.RB "(" sigrok\-devel@lists.souceforge.net ")."
+.SH "LICENSE"
+This program is covered by the GNU General Public License (GPL),
+version 3 or later.
+.SH "AUTHORS"
+Please see the individual source code files.
+.PP
+This manual page was written by Telmo Miguel-Medina <tmiguel@ubu.es>.

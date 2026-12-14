@@ -1,0 +1,135 @@
+#!/usr/bin/python3
+##
+## This file is part of the sigrok-util project.
+##
+## Copyright (C) 2026 Telmo Miguel-Medina <tmiguel@ubu.es>
+##
+## This program is free software; you can redistribute it and/or modify
+## it under the terms of the GNU General Public License as published by
+## the Free Software Foundation; either version 3 of the License, or
+## (at your option) any later version.
+##
+## This program is distributed in the hope that it will be useful,
+## but WITHOUT ANY WARRANTY; without even the implied warranty of
+## MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+## GNU General Public License for more details.
+##
+## You should have received a copy of the GNU General Public License
+## along with this program; if not, see <http://www.gnu.org/licenses/>.
+##
+
+# Extract the FX2 firmware and the FPGA bitstream of the TiePie Handyscope
+# HS5 from TiePie's Linux library libtiepie-hw (version 1.5.7).
+#
+# libtiepie-hw stores its device images as zlib streams. FX2 images are
+# "binary Intel HEX" records (length, address, type, data, checksum); the
+# HS5 one is the image whose RAM holds the HS5 device descriptor. The FPGA
+# bitstream is identified by its length and SHA-256.
+
+import hashlib
+import sys
+import zlib
+
+# HS5-530XM device descriptor as served by the running firmware.
+HS5_DEVICE_DESCRIPTOR = bytes.fromhex("1201000200000040360e1b00000001020001")
+HS5_FPGA_LENGTH = 230913
+HS5_FPGA_SHA256 = "30ce21123222823f86f24d918b40b0192498a12446b9bf9bddef38f93d9558d1"
+FX2_RAM_END = 0x4000
+ZLIB_HEADERS = (b"\x78\x01", b"\x78\x5e", b"\x78\x9c", b"\x78\xda")
+
+
+def zlib_streams(data):
+    """Yield (offset, compressed_length, decompressed) for each zlib stream."""
+    index = 0
+    while index < len(data) - 2:
+        if data[index:index + 2] in ZLIB_HEADERS:
+            decoder = zlib.decompressobj()
+            try:
+                output = decoder.decompress(data[index:])
+            except zlib.error:
+                output = b""
+            if decoder.eof and len(output) > 64:
+                used = len(data) - index - len(decoder.unused_data)
+                yield index, used, output
+                index += used
+                continue
+        index += 1
+
+
+def parse_binary_ihex(raw):
+    """Return {address: byte} for binary Intel HEX records; ValueError if not."""
+    memory = {}
+    base = 0
+    index = 0
+    while index + 5 <= len(raw):
+        length = raw[index]
+        address = (raw[index + 1] << 8) | raw[index + 2]
+        record_type = raw[index + 3]
+        record = raw[index:index + 5 + length]
+        if len(record) != 5 + length or sum(record) & 0xFF:
+            raise ValueError(f"bad record at {index}")
+        payload = raw[index + 4:index + 4 + length]
+        if record_type == 0:
+            for offset, byte in enumerate(payload):
+                memory[base + address + offset] = byte
+        elif record_type == 1:
+            if index + 5 != len(raw):
+                raise ValueError("data after end-of-file record")
+            return memory
+        elif record_type == 4 and length == 2:
+            base = int.from_bytes(payload, "big") << 16
+        else:
+            raise ValueError(f"unsupported record type {record_type}")
+        index += 5 + length
+    raise ValueError("missing end-of-file record")
+
+
+def flat_image(memory):
+    if not memory or max(memory) >= FX2_RAM_END:
+        raise ValueError("image does not fit FX2 main RAM")
+    return bytes(memory.get(address, 0) for address in range(max(memory) + 1))
+
+
+def find_images(library):
+    fx2, fpga = [], []
+    for offset, used, output in zlib_streams(library):
+        if (len(output) == HS5_FPGA_LENGTH and
+                hashlib.sha256(output).hexdigest() == HS5_FPGA_SHA256):
+            fpga.append((offset, output))
+            continue
+        try:
+            image = flat_image(parse_binary_ihex(output))
+        except ValueError:
+            continue
+        if HS5_DEVICE_DESCRIPTOR in image:
+            fx2.append((offset, image))
+    if len(fx2) != 1 or len(fpga) != 1:
+        raise ValueError(
+            f"expected one HS5 FX2 and one FPGA image, found {len(fx2)} and "
+            f"{len(fpga)}; is this libtiepie-hw 1.5.7?"
+        )
+    return fx2[0], fpga[0]
+
+
+
+def main():
+    if len(sys.argv) != 2:
+        print('Usage: %s libtiepie-hw.so.1.5.7' % sys.argv[0])
+        return 1
+    try:
+        with open(sys.argv[1], 'rb') as f:
+            library = f.read()
+        (_, fx2), (_, fpga) = find_images(library)
+    except (OSError, ValueError) as e:
+        print('Error: %s' % e)
+        return 1
+    for name, data in (('tiepie-hs5-fx2.fw', fx2),
+                       ('tiepie-hs5-fpga.bin', fpga)):
+        with open(name, 'wb') as f:
+            f.write(data)
+        print('saved %d bytes to %s' % (len(data), name))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
